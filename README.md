@@ -46,6 +46,12 @@ blacktunnel help
 
 Docs: https://blacktunnel.online/docs/
 
+## Code signing
+
+Windows releases are to be code-signed through the SignPath Foundation program:
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+**Status: applied for. Current releases are not code-signed.** See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+
 ## Build from source
 
 Requires the Go version in `cli/go.mod`. Build from a clone (the Go module path is `github.com/blacktunnel/cli`,
