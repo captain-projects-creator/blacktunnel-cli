@@ -46,5 +46,6 @@ done
   echo "go_winres=$WINRES_VERSION"
   echo "copyright_year=$YEAR"
 } > "$OUT/BUILDINFO"
-(cd "$OUT" && sha256sum blacktunnel-* > UNSIGNED-SHA256SUMS)
+# Text-mode format ("<hash>  <name>") on every OS; Git Bash on Windows would otherwise write "<hash> *<name>".
+(cd "$OUT" && sha256sum blacktunnel-* | sed 's/ \*/  /' > UNSIGNED-SHA256SUMS)
 echo "built $VERSION into $OUT"
