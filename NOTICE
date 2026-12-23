@@ -1,0 +1,12 @@
+BLACKTUNNEL CLI
+Copyright (c) 2026 BLACKTUNNEL
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This software uses the following third-party Go modules, under their own licenses:
+  github.com/coder/websocket   ISC License
+  github.com/hashicorp/yamux   Mozilla Public License 2.0 (used unmodified)
+  golang.org/x/sys             BSD 3-Clause License
+  golang.org/x/term            BSD 3-Clause License
+Release builds embed a Windows version resource generated with github.com/tc-hib/go-winres (0BSD);
+it is a build tool and is not linked into the program.

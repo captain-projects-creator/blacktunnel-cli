@@ -1,0 +1,5 @@
+dist/
+rebuilt/
+*.syso
+*.exe
+/cli/bin/

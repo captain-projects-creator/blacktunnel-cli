@@ -1,0 +1,126 @@
+# Release pipeline. Runs only on GitHub-hosted runners (required for SignPath open-source signing).
+# Repository settings needed (Settings -> Secrets and variables -> Actions):
+#   secret   SIGNPATH_API_TOKEN          SignPath submitter token (never commit it)
+#   variable SIGNPATH_ORGANIZATION_ID    from SignPath
+#   variable SIGNPATH_PROJECT_SLUG       e.g. blacktunnel-cli
+#   variable SIGNPATH_SIGNING_POLICY_SLUG  e.g. release-signing
+# Until SignPath approves the project, leave SIGNPATH_API_TOKEN unset: the release is then published UNSIGNED and says so.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      windows-artifact-id: ${{ steps.upload-windows.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+      - id: version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad tag $GITHUB_REF_NAME"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: vet and test
+        working-directory: cli
+        run: |
+          go vet ./...
+          go test ./...
+      - name: reproducible build
+        run: |
+          # Copyright year from the tagged commit, so a rebuild later gives the same bytes.
+          export BLACKTUNNEL_COPYRIGHT_YEAR="$(git log -1 --format=%cd --date=format:%Y)"
+          bash scripts/build-cli.sh "${{ steps.version.outputs.version }}" dist
+      - id: upload-windows
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-unsigned
+          path: dist/blacktunnel-windows-amd64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unsigned
+          path: dist/
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: echo "enabled=$([ -n "$TOKEN" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.check.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.windows-artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 86400   # signing requests are approved manually
+          output-artifact-directory: signed
+      - if: steps.check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-signed
+          path: signed/blacktunnel-windows-amd64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    runs-on: windows-latest   # Windows itself verifies the signature
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: dist
+      - if: needs.sign.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-signed
+          path: signed
+      - name: verify signature (if signing is enabled)
+        if: needs.sign.outputs.enabled == 'true'
+        run: |
+          $s = Get-AuthenticodeSignature -LiteralPath signed/blacktunnel-windows-amd64.exe
+          if ($s.Status -ne 'Valid') { throw "signature not valid: $($s.Status)" }
+          if (-not $s.TimeStamperCertificate) { throw "signature has no timestamp" }
+          "Signed by: $($s.SignerCertificate.Subject)"
+          Copy-Item signed/blacktunnel-windows-amd64.exe dist/ -Force
+      - name: checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ needs.sign.outputs.enabled }}
+        run: |
+          Push-Location dist
+          Get-ChildItem blacktunnel-* | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Encoding ascii SHA256SUMS
+          Pop-Location
+          $note = if ($env:SIGNED -eq 'true') { "The Windows executable is Authenticode-signed (verified in this workflow)." }
+                  else { "**Not code-signed.** Code signing is not active yet for this project." }
+          $body = "$note`n`nVerify downloads with SHA256SUMS. Rebuild with BUILDINFO and compare against UNSIGNED-SHA256SUMS (see README)."
+          gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem dist/* | ForEach-Object FullName) `
+            --repo "$env:GITHUB_REPOSITORY" --title "$env:GITHUB_REF_NAME" --notes "$body" --verify-tag
