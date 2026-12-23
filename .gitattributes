@@ -1,0 +1,3 @@
+# Same bytes on every OS, so rebuilds match the published binaries (CRLF in Go source would change them).
+* text=auto eol=lf
+*.ico binary
